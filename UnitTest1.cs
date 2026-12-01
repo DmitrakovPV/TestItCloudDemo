@@ -18,6 +18,7 @@ public class LoginTests
     [Test]
     [ExternalId("login_failure_002")]
     [DisplayName("Отказ при неверном пароле")]
+    [WorkItemIds("27")]
     public void TestLoginFailure()
     {
         var result = Authenticate("admin", "wrong_password");
