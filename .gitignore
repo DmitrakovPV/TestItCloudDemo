@@ -1,0 +1,5 @@
+bin/
+obj/
+TestResults/
+Tms.config.json
+*.user
