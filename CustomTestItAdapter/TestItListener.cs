@@ -50,7 +50,7 @@ namespace CustomTestItAdapter
                         }
                         catch (Exception ex)
                         {
-                            Console.WriteLine($"\n[CustomAdapter] ОШИБКА ИНИЦИАЛИЗАЦИИ TEST IT: {ex.Message}\n");
+                            TestContext.Progress.WriteLine($"\n[CustomAdapter] ОШИБКА ИНИЦИАЛИЗАЦИИ TEST IT: {ex.Message}\n");
                             _isInitializationFailed = true; 
                         }
                     }
@@ -65,7 +65,7 @@ namespace CustomTestItAdapter
             {
                 if (test.Parent == null && !_isInitializationFailed) 
                 {
-                    Console.WriteLine("\n[CustomAdapter] Все тесты завершены. Ожидаем отправки результатов в Test IT...");
+                    TestContext.Progress.WriteLine("\n[CustomAdapter] Все тесты завершены. Ожидаем отправки результатов в Test IT...");
                     _isFinishing = true; // Говорим воркеру завершаться
                     
                     if (_workerTask != null)
@@ -73,7 +73,7 @@ namespace CustomTestItAdapter
                         // Ждем максимум 15 секунд, пока воркер отправит всё из очереди
                         _workerTask.Wait(TimeSpan.FromSeconds(15)); 
                     }
-                    Console.WriteLine("[CustomAdapter] Отправка завершена.");
+                    TestContext.Progress.WriteLine("[CustomAdapter] Отправка завершена.");
                 }
                 return;
             }
@@ -123,7 +123,7 @@ namespace CustomTestItAdapter
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[CustomAdapter] ОШИБКА ОТПРАВКИ: {ex.Message}");
+                    TestContext.Progress.WriteLine($"[CustomAdapter] ОШИБКА ОТПРАВКИ: {ex.Message}");
                 }
             });
         }

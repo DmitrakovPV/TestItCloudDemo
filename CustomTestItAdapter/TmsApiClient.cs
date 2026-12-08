@@ -44,7 +44,11 @@ namespace CustomTestItAdapter
         public TmsApiClient(TmsConfig config)
         {
             _config = config;
-            _httpClient = new HttpClient { BaseAddress = new Uri(_config.Url), Timeout = TimeSpan.FromSeconds(10) };
+            _httpClient = new HttpClient 
+            { 
+                BaseAddress = new Uri(_config.Url),
+                Timeout = TimeSpan.FromSeconds(10)
+            };
             _httpClient.DefaultRequestHeaders.Add("Authorization", $"PrivateToken {_config.PrivateToken}");
         }
 
@@ -52,24 +56,64 @@ namespace CustomTestItAdapter
         {
             var payload = new { projectId = _config.ProjectId, name = runName, configurationId = _config.ConfigurationId };
             var response = await _httpClient.PostAsJsonAsync("api/v2/testRuns", payload);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode) 
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                throw new Exception($"Ошибка создания TestRun: {response.StatusCode} - {err}");
+            }
             var result = await response.Content.ReadFromJsonAsync<TestRunResponse>();
             return result.Id;
         }
 
         public async Task SendTestResultAsync(string testRunId, string externalId, int status, long duration, string errorMessage, string stackTrace)
-
         {
+            // 1. Пытаемся найти автотест по ExternalId, чтобы получить его внутренний UUID
+            var autoTestsResponse = await _httpClient.GetAsync($"api/v2/autoTests?projectId={_config.ProjectId}&externalId={externalId}");
+            string autoTestId = null;
+            
+            if (autoTestsResponse.IsSuccessStatusCode)
+            {
+                var autoTests = await autoTestsResponse.Content.ReadFromJsonAsync<List<AutoTestResponse>>();
+                if (autoTests != null && autoTests.Count > 0)
+                {
+                    autoTestId = autoTests[0].Id;
+                }
+            }
+
+            // 2. Если автотеста нет - создаем его!
+            if (string.IsNullOrEmpty(autoTestId))
+            {
+                var createPayload = new { projectId = _config.ProjectId, externalId = externalId, name = externalId };
+                var createResp = await _httpClient.PostAsJsonAsync("api/v2/autoTests", createPayload);
+                if (createResp.IsSuccessStatusCode)
+                {
+                    var created = await createResp.Content.ReadFromJsonAsync<AutoTestResponse>();
+                    autoTestId = created.Id;
+                }
+                else
+                {
+                    var err = await createResp.Content.ReadAsStringAsync();
+                    throw new Exception($"Ошибка создания автотеста {externalId}: {err}");
+                }
+            }
+
+            // 3. Отправляем результат по внутреннему UUID автотеста
             var payload = new
             {
-                autoTestExternalId = externalId,
-                status = status,
+                configurationId = _config.ConfigurationId,
+                autoTestId = autoTestId,
+                status = status, // 1 = Passed, 2 = Failed
                 duration = duration,
                 message = errorMessage,
                 stackTrace = stackTrace
             };
+            
             var response = await _httpClient.PostAsJsonAsync($"api/v2/testRuns/{testRunId}/testResults", payload);
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode) 
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                throw new Exception($"Ошибка отправки результата: {response.StatusCode} - {err}");
+            }
         }
 
         public async Task LinkToWorkItemsAsync(string externalId, IEnumerable<string> workItemIds)
@@ -87,14 +131,6 @@ namespace CustomTestItAdapter
                 var payload = new { id = workItemId };
                 await _httpClient.PostAsJsonAsync($"api/v2/autoTests/{autoTestId}/workItems", payload);
             }
-        }
-
-        // ДОБАВЬТЕ ЭТОТ МЕТОД В КЛАСС TmsApiClient:
-        public async Task CloseTestRunAsync(string testRunId)
-        {
-            var payload = new { };
-            var response = await _httpClient.PostAsJsonAsync($"api/v2/testRuns/{testRunId}/close", payload);
-            // Если не получилось закрыть - просто игнорируем, чтобы не ломать тесты
         }
 
         private class TestRunResponse { public string Id { get; set; } }
