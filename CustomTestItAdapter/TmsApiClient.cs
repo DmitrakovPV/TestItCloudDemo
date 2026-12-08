@@ -27,6 +27,7 @@ namespace CustomTestItAdapter
                 config = JsonSerializer.Deserialize<TmsConfig>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             }
 
+            // Переопределение из переменных окружения (для CI/CD)
             config.Url = Environment.GetEnvironmentVariable("TMS_URL") ?? config.Url;
             config.PrivateToken = Environment.GetEnvironmentVariable("TMS_PRIVATE_TOKEN") ?? config.PrivateToken;
             config.ProjectId = Environment.GetEnvironmentVariable("TMS_PROJECT_ID") ?? config.ProjectId;
@@ -47,7 +48,7 @@ namespace CustomTestItAdapter
             _httpClient = new HttpClient 
             { 
                 BaseAddress = new Uri(_config.Url),
-                Timeout = TimeSpan.FromSeconds(15)
+                Timeout = TimeSpan.FromSeconds(15) 
             };
             _httpClient.DefaultRequestHeaders.Add("Authorization", $"PrivateToken {_config.PrivateToken}");
         }
@@ -72,16 +73,16 @@ namespace CustomTestItAdapter
             return result.Id;
         }
 
-        public async Task SendTestResultAsync(string testRunId, string externalId, int status, long duration, string errorMessage, string stackTrace)
+        public async Task SendTestResultAsync(string testRunId, string externalId, string outcome, long duration, string errorMessage, string stackTrace)
         {
-            // ИСПРАВЛЕНИЕ: Test IT API ожидает МАССИВ результатов (даже если он один)
+            // API ожидает массив и строковое поле "outcome"
             var payload = new[] 
             {
                 new
                 {
-                    autoTestExternalId = externalId, // Test IT сам найдет или создаст автотест по этому ID
+                    autoTestExternalId = externalId, 
                     configurationId = _config.ConfigurationId,
-                    status = status, 
+                    outcome = outcome, 
                     duration = duration,
                     message = errorMessage,
                     stackTrace = stackTrace
@@ -98,7 +99,7 @@ namespace CustomTestItAdapter
 
         public async Task LinkToWorkItemsAsync(string externalId, IEnumerable<string> workItemIds)
         {
-            // Нам все еще нужен внутренний UUID автотеста, чтобы привязать его к ручным кейсам
+            // Ищем внутренний UUID автотеста по его externalId
             var autoTestsResponse = await _httpClient.GetAsync($"api/v2/autoTests?projectId={_config.ProjectId}&externalId={externalId}");
             if (!autoTestsResponse.IsSuccessStatusCode) return;
 
@@ -107,6 +108,7 @@ namespace CustomTestItAdapter
 
             var autoTestId = autoTests[0].Id;
 
+            // Привязываем к каждому ID ручного тест-кейса
             foreach (var workItemId in workItemIds)
             {
                 var payload = new { id = workItemId };
