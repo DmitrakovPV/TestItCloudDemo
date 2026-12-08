@@ -36,7 +36,12 @@ namespace CustomTestItAdapter
                             var config = TmsConfig.Load();
                             var client = new TmsApiClient(config);
                             
-                            _testRunId = client.CreateTestRunAsync($"Local Run {DateTime.Now:yyyy-MM-dd HH:mm:ss}").GetAwaiter().GetResult();
+                            var runNumber = Environment.GetEnvironmentVariable("GITHUB_RUN_NUMBER");
+                            var runName = !string.IsNullOrEmpty(runNumber) 
+                                ? $"GitHub Actions Run #{runNumber}" 
+                                : $"Local Run {DateTime.Now:yyyy-MM-dd HH:mm:ss}";
+
+                            _testRunId = client.CreateTestRunAsync(runName).GetAwaiter().GetResult();
                             _workerTask = Task.Run(() => ProcessQueueAsync(client));
                         }
                         catch (Exception ex)
@@ -118,13 +123,41 @@ namespace CustomTestItAdapter
             {
                 if (_queue.TryDequeue(out var action))
                 {
-                    action(client, _testRunId); 
+                    try 
+                    { 
+                        action(client, _testRunId); 
+                    } 
+                    catch (Exception ex) 
+                    { 
+                        // ВОТ ЗДЕСЬ МЫ УВИДИМ ОШИБКУ В ЛОГАХ GITHUB ACTIONS
+                        Console.WriteLine($"\n[CustomAdapter] ОШИБКА ОТПРАВКИ: {ex.Message}");
+                    }
                 }
                 else
                 {
                     await Task.Delay(500);
                 }
             }
+        }
+
+        static TestItListenerAttribute()
+        {
+            // Когда процесс dotnet test завершается, закрываем прогон
+            AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
+            {
+                if (!string.IsNullOrEmpty(_testRunId))
+                {
+                    try
+                    {
+                        var config = TmsConfig.Load();
+                        var client = new TmsApiClient(config);
+                        // Даем воркеру 2 секунды, чтобы он отправил всё из очереди
+                        Task.Delay(2000).Wait();
+                        client.CloseTestRunAsync(_testRunId).GetAwaiter().GetResult();
+                    }
+                    catch { }
+                }
+            };
         }
 
         public ActionTargets Targets => ActionTargets.Test;

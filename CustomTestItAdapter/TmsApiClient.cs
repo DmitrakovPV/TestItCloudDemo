@@ -89,6 +89,14 @@ namespace CustomTestItAdapter
             }
         }
 
+        // ДОБАВЬТЕ ЭТОТ МЕТОД В КЛАСС TmsApiClient:
+        public async Task CloseTestRunAsync(string testRunId)
+        {
+            var payload = new { };
+            var response = await _httpClient.PostAsJsonAsync($"api/v2/testRuns/{testRunId}/close", payload);
+            // Если не получилось закрыть - просто игнорируем, чтобы не ломать тесты
+        }
+
         private class TestRunResponse { public string Id { get; set; } }
         private class AutoTestResponse { public string Id { get; set; } }
     }
