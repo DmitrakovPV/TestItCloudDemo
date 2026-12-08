@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
@@ -19,6 +20,9 @@ namespace CustomTestItAdapter
         private static readonly object _lock = new();
         private static readonly AsyncLocal<Stopwatch> _stopwatch = new();
         private static bool _isInitializationFailed = false;
+        
+        // Флаг, который говорит воркеру: "Новых задач не будет, заканчивай"
+        private static bool _isFinishing = false;
 
         public void BeforeTest(ITest test)
         {
@@ -46,9 +50,7 @@ namespace CustomTestItAdapter
                         }
                         catch (Exception ex)
                         {
-                            // Если упало - пишем в консоль, но НЕ ломаем тесты!
-                            Console.WriteLine($"\n[CustomAdapter] ОШИБКА ИНИЦИАЛИЗАЦИИ TEST IT: {ex.Message}");
-                            Console.WriteLine("[CustomAdapter] Результаты не будут отправлены в TMS.\n");
+                            Console.WriteLine($"\n[CustomAdapter] ОШИБКА ИНИЦИАЛИЗАЦИИ TEST IT: {ex.Message}\n");
                             _isInitializationFailed = true; 
                         }
                     }
@@ -58,28 +60,38 @@ namespace CustomTestItAdapter
 
         public void AfterTest(ITest test)
         {
-            if (test.IsSuite || _isInitializationFailed) return;
+            // ЕСЛИ ЭТО КОРНЕВАЯ СБОРКА (завершение всех тестов) - ЖДЕМ ОТПРАВКИ
+            if (test.IsSuite)
+            {
+                if (test.Parent == null && !_isInitializationFailed) 
+                {
+                    Console.WriteLine("\n[CustomAdapter] Все тесты завершены. Ожидаем отправки результатов в Test IT...");
+                    _isFinishing = true; // Говорим воркеру завершаться
+                    
+                    if (_workerTask != null)
+                    {
+                        // Ждем максимум 15 секунд, пока воркер отправит всё из очереди
+                        _workerTask.Wait(TimeSpan.FromSeconds(15)); 
+                    }
+                    Console.WriteLine("[CustomAdapter] Отправка завершена.");
+                }
+                return;
+            }
+
+            if (_isInitializationFailed) return;
 
             _stopwatch.Value?.Stop();
             var duration = _stopwatch.Value?.ElapsedMilliseconds ?? 0;
 
             var nunitStatus = TestContext.CurrentContext.Result.Outcome.Status;
-            int status;
-            switch (nunitStatus)
+            int status = nunitStatus switch
             {
-                case NUnit.Framework.Interfaces.TestStatus.Passed:
-                    status = 1;
-                    break;
-                case NUnit.Framework.Interfaces.TestStatus.Failed:
-                    status = 2;
-                    break;
-                case NUnit.Framework.Interfaces.TestStatus.Skipped:
-                    status = 3;
-                    break;
-                default:
-                    status = 1; // По умолчанию Passed
-                    break;
-            }
+                TestStatus.Passed => 1,
+                TestStatus.Failed => 2,
+                TestStatus.Skipped => 3,
+                _ => 1
+            };
+
             var errorMessage = TestContext.CurrentContext.Result.Message ?? "";
             var stackTrace = TestContext.CurrentContext.Result.StackTrace ?? "";
 
@@ -89,7 +101,6 @@ namespace CustomTestItAdapter
                 errorMessage += $"\n\n[Trace ID: {traceId}]\nJaeger Link: http://jaeger.local/trace/{traceId}";
             }
 
-            // СТАЛО:
             var extIdList = test.Properties["ExternalId"] as IList;
             var externalId = (extIdList != null && extIdList.Count > 0) 
                 ? extIdList[0].ToString() 
@@ -112,54 +123,28 @@ namespace CustomTestItAdapter
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[CustomAdapter] Ошибка отправки: {ex.Message}");
+                    Console.WriteLine($"[CustomAdapter] ОШИБКА ОТПРАВКИ: {ex.Message}");
                 }
             });
         }
 
         private static async Task ProcessQueueAsync(TmsApiClient client)
         {
-            while (true)
+            // Работаем, пока не дадут команду завершаться ИЛИ пока очередь не опустеет
+            while (!_isFinishing || !_queue.IsEmpty)
             {
                 if (_queue.TryDequeue(out var action))
                 {
-                    try 
-                    { 
-                        action(client, _testRunId); 
-                    } 
-                    catch (Exception ex) 
-                    { 
-                        // ВОТ ЗДЕСЬ МЫ УВИДИМ ОШИБКУ В ЛОГАХ GITHUB ACTIONS
-                        Console.WriteLine($"\n[CustomAdapter] ОШИБКА ОТПРАВКИ: {ex.Message}");
-                    }
+                    action(client, _testRunId); 
                 }
                 else
                 {
-                    await Task.Delay(500);
+                    await Task.Delay(100);
                 }
             }
         }
 
-        static TestItListenerAttribute()
-        {
-            // Когда процесс dotnet test завершается, закрываем прогон
-            AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
-            {
-                if (!string.IsNullOrEmpty(_testRunId))
-                {
-                    try
-                    {
-                        var config = TmsConfig.Load();
-                        var client = new TmsApiClient(config);
-                        // Даем воркеру 2 секунды, чтобы он отправил всё из очереди
-                        Task.Delay(2000).Wait();
-                        client.CloseTestRunAsync(_testRunId).GetAwaiter().GetResult();
-                    }
-                    catch { }
-                }
-            };
-        }
-
-        public ActionTargets Targets => ActionTargets.Test;
+        // Указываем NUnit, что мы хотим перехватывать не только тесты, но и завершение сборки
+        public ActionTargets Targets => ActionTargets.Test | ActionTargets.Suite;
     }
 }
