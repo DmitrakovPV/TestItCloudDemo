@@ -58,7 +58,23 @@ namespace CustomTestItAdapter
             _stopwatch.Value?.Stop();
             var duration = _stopwatch.Value?.ElapsedMilliseconds ?? 0;
 
-            var status = TestContext.CurrentContext.Result.Outcome.Status.ToString();
+            var nunitStatus = TestContext.CurrentContext.Result.Outcome.Status;
+            int status;
+            switch (nunitStatus)
+            {
+                case NUnit.Framework.Interfaces.TestStatus.Passed:
+                    status = 1;
+                    break;
+                case NUnit.Framework.Interfaces.TestStatus.Failed:
+                    status = 2;
+                    break;
+                case NUnit.Framework.Interfaces.TestStatus.Skipped:
+                    status = 3;
+                    break;
+                default:
+                    status = 1; // По умолчанию Passed
+                    break;
+            }
             var errorMessage = TestContext.CurrentContext.Result.Message ?? "";
             var stackTrace = TestContext.CurrentContext.Result.StackTrace ?? "";
 

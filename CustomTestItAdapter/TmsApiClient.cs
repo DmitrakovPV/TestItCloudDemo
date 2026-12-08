@@ -57,7 +57,8 @@ namespace CustomTestItAdapter
             return result.Id;
         }
 
-        public async Task SendTestResultAsync(string testRunId, string externalId, string status, long duration, string errorMessage, string stackTrace)
+        public async Task SendTestResultAsync(string testRunId, string externalId, int status, long duration, string errorMessage, string stackTrace)
+
         {
             var payload = new
             {
