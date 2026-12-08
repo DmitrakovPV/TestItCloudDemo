@@ -67,8 +67,16 @@ namespace CustomTestItAdapter
                 errorMessage += $"\n\n[Trace ID: {traceId}]\nJaeger Link: http://jaeger.local/trace/{traceId}";
             }
 
-            var externalId = test.Properties.Get("ExternalId")?.ToString() ?? test.FullName;
-            var workItemIds = test.Properties.Get("WorkItemIds") as string[] ?? Array.Empty<string>();
+            // СТАЛО:
+            var extIdList = test.Properties.Get("ExternalId");
+            var externalId = (extIdList != null && extIdList.Count > 0) 
+                ? extIdList[0].ToString() 
+                : test.FullName;
+
+            var workItemIdsList = test.Properties.Get("WorkItemIds");
+            var workItemIds = (workItemIdsList != null && workItemIdsList.Count > 0) 
+                ? (string[])workItemIdsList[0] 
+                : Array.Empty<string>();
 
             _queue.Enqueue((client, runId) =>
             {

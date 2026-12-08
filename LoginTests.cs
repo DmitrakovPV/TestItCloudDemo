@@ -22,7 +22,8 @@ namespace TestItCloudDemo
         [WorkItemIds("27")]
         public void TestLoginFailure()
         {
-            // ... код с Assert.Fail ...
+            using var activity = new Activity("TestExecution").Start();
+            Assert.Fail("Ошибка валидации ответа от PaymentService: Expected 200 OK, but got 500.");
         }
     }
 }
