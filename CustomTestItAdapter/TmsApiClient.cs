@@ -27,6 +27,7 @@ namespace CustomTestItAdapter
                 config = JsonSerializer.Deserialize<TmsConfig>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             }
 
+            // Переопределение из переменных окружения (для GitHub Actions)
             config.Url = Environment.GetEnvironmentVariable("TMS_URL") ?? config.Url;
             config.PrivateToken = Environment.GetEnvironmentVariable("TMS_PRIVATE_TOKEN") ?? config.PrivateToken;
             config.ProjectId = Environment.GetEnvironmentVariable("TMS_PROJECT_ID") ?? config.ProjectId;
@@ -47,27 +48,35 @@ namespace CustomTestItAdapter
             _httpClient = new HttpClient 
             { 
                 BaseAddress = new Uri(_config.Url),
-                Timeout = TimeSpan.FromSeconds(10)
+                Timeout = TimeSpan.FromSeconds(15) // Таймаут, чтобы не висло вечно
             };
             _httpClient.DefaultRequestHeaders.Add("Authorization", $"PrivateToken {_config.PrivateToken}");
         }
 
         public async Task<string> CreateTestRunAsync(string runName)
         {
-            var payload = new { projectId = _config.ProjectId, name = runName, configurationId = _config.ConfigurationId };
+            var payload = new 
+            { 
+                projectId = _config.ProjectId, 
+                name = runName, 
+                configurationId = _config.ConfigurationId 
+            };
+            
             var response = await _httpClient.PostAsJsonAsync("api/v2/testRuns", payload);
+            
             if (!response.IsSuccessStatusCode) 
             {
                 var err = await response.Content.ReadAsStringAsync();
                 throw new Exception($"Ошибка создания TestRun: {response.StatusCode} - {err}");
             }
+            
             var result = await response.Content.ReadFromJsonAsync<TestRunResponse>();
             return result.Id;
         }
 
         public async Task SendTestResultAsync(string testRunId, string externalId, int status, long duration, string errorMessage, string stackTrace)
         {
-            // 1. Пытаемся найти автотест по ExternalId, чтобы получить его внутренний UUID
+            // 1. Ищем автотест по его внешнему ID
             var autoTestsResponse = await _httpClient.GetAsync($"api/v2/autoTests?projectId={_config.ProjectId}&externalId={externalId}");
             string autoTestId = null;
             
@@ -80,11 +89,12 @@ namespace CustomTestItAdapter
                 }
             }
 
-            // 2. Если автотеста нет - создаем его!
+            // 2. Если автотеста нет, создаем его, чтобы API не выдало ошибку 400
             if (string.IsNullOrEmpty(autoTestId))
             {
                 var createPayload = new { projectId = _config.ProjectId, externalId = externalId, name = externalId };
                 var createResp = await _httpClient.PostAsJsonAsync("api/v2/autoTests", createPayload);
+                
                 if (createResp.IsSuccessStatusCode)
                 {
                     var created = await createResp.Content.ReadFromJsonAsync<AutoTestResponse>();
@@ -93,22 +103,23 @@ namespace CustomTestItAdapter
                 else
                 {
                     var err = await createResp.Content.ReadAsStringAsync();
-                    throw new Exception($"Ошибка создания автотеста {externalId}: {err}");
+                    throw new Exception($"Ошибка создания автотеста {externalId}: {createResp.StatusCode} - {err}");
                 }
             }
 
-            // 3. Отправляем результат по внутреннему UUID автотеста
+            // 3. Отправляем результат
             var payload = new
             {
                 configurationId = _config.ConfigurationId,
                 autoTestId = autoTestId,
-                status = status, // 1 = Passed, 2 = Failed
+                status = status, 
                 duration = duration,
                 message = errorMessage,
                 stackTrace = stackTrace
             };
             
             var response = await _httpClient.PostAsJsonAsync($"api/v2/testRuns/{testRunId}/testResults", payload);
+            
             if (!response.IsSuccessStatusCode) 
             {
                 var err = await response.Content.ReadAsStringAsync();
