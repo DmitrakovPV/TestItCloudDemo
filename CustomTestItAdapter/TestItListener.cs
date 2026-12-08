@@ -1,0 +1,107 @@
+#nullable disable
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using NUnit.Framework.Interfaces;
+
+namespace CustomTestItAdapter
+{
+    [AttributeUsage(AttributeTargets.Assembly)]
+    public class TestItListenerAttribute : Attribute, ITestAction
+    {
+        private static readonly ConcurrentQueue<Action<TmsApiClient, string>> _queue = new();
+        private static string _testRunId;
+        private static Task _workerTask;
+        private static readonly object _lock = new();
+        private static readonly AsyncLocal<Stopwatch> _stopwatch = new();
+        private static bool _isInitializationFailed = false;
+
+        public void BeforeTest(ITest test)
+        {
+            if (test.IsSuite) return;
+            _stopwatch.Value = Stopwatch.StartNew();
+
+            if (_workerTask == null && !_isInitializationFailed)
+            {
+                lock (_lock)
+                {
+                    if (_workerTask == null && !_isInitializationFailed)
+                    {
+                        try
+                        {
+                            var config = TmsConfig.Load();
+                            var client = new TmsApiClient(config);
+                            
+                            _testRunId = client.CreateTestRunAsync($"Local Run {DateTime.Now:yyyy-MM-dd HH:mm:ss}").GetAwaiter().GetResult();
+                            _workerTask = Task.Run(() => ProcessQueueAsync(client));
+                        }
+                        catch (Exception ex)
+                        {
+                            // Если упало - пишем в консоль, но НЕ ломаем тесты!
+                            Console.WriteLine($"\n[CustomAdapter] ОШИБКА ИНИЦИАЛИЗАЦИИ TEST IT: {ex.Message}");
+                            Console.WriteLine("[CustomAdapter] Результаты не будут отправлены в TMS.\n");
+                            _isInitializationFailed = true; 
+                        }
+                    }
+                }
+            }
+        }
+
+        public void AfterTest(ITest test)
+        {
+            if (test.IsSuite || _isInitializationFailed) return;
+
+            _stopwatch.Value?.Stop();
+            var duration = _stopwatch.Value?.ElapsedMilliseconds ?? 0;
+
+            var status = TestContext.CurrentContext.Result.Outcome.Status.ToString();
+            var errorMessage = TestContext.CurrentContext.Result.Message ?? "";
+            var stackTrace = TestContext.CurrentContext.Result.StackTrace ?? "";
+
+            var traceId = Activity.Current?.TraceId.ToString();
+            if (!string.IsNullOrEmpty(traceId))
+            {
+                errorMessage += $"\n\n[Trace ID: {traceId}]\nJaeger Link: http://jaeger.local/trace/{traceId}";
+            }
+
+            var externalId = test.Properties.Get("ExternalId")?.ToString() ?? test.FullName;
+            var workItemIds = test.Properties.Get("WorkItemIds") as string[] ?? Array.Empty<string>();
+
+            _queue.Enqueue((client, runId) =>
+            {
+                try
+                {
+                    client.SendTestResultAsync(runId, externalId, status, duration, errorMessage, stackTrace).GetAwaiter().GetResult();
+                    if (workItemIds.Any())
+                    {
+                        client.LinkToWorkItemsAsync(externalId, workItemIds).GetAwaiter().GetResult();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[CustomAdapter] Ошибка отправки: {ex.Message}");
+                }
+            });
+        }
+
+        private static async Task ProcessQueueAsync(TmsApiClient client)
+        {
+            while (true)
+            {
+                if (_queue.TryDequeue(out var action))
+                {
+                    action(client, _testRunId); 
+                }
+                else
+                {
+                    await Task.Delay(500);
+                }
+            }
+        }
+
+        public ActionTargets Targets => ActionTargets.Test;
+    }
+}

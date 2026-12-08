@@ -3,3 +3,5 @@ obj/
 TestResults/
 Tms.config.json
 *.user
+log.txt
+TmsRunner*
