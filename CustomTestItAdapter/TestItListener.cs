@@ -1,5 +1,6 @@
 #nullable disable
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
@@ -68,12 +69,12 @@ namespace CustomTestItAdapter
             }
 
             // СТАЛО:
-            var extIdList = test.Properties.Get("ExternalId");
+            var extIdList = test.Properties["ExternalId"] as IList;
             var externalId = (extIdList != null && extIdList.Count > 0) 
                 ? extIdList[0].ToString() 
                 : test.FullName;
 
-            var workItemIdsList = test.Properties.Get("WorkItemIds");
+            var workItemIdsList = test.Properties["WorkItemIds"] as IList;
             var workItemIds = (workItemIdsList != null && workItemIdsList.Count > 0) 
                 ? (string[])workItemIdsList[0] 
                 : Array.Empty<string>();

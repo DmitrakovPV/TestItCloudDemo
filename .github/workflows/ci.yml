@@ -2,15 +2,12 @@ name: CI - Tests & Test IT Upload
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main ]
   pull_request:
     branches: [ main ]
 
 jobs:
-  # ============================================
-  # ДЖОБА 1: Запуск тестов + сохранение отчёта
-  # ============================================
-  test:
+  test-and-report:
     name: Run Tests
     runs-on: ubuntu-latest
 
@@ -26,49 +23,10 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore
 
-      # Если тесты падают, этот шаг падает → джоба получает статус failed
-      - name: Run tests (with JUnit XML report)
-        run: dotnet test --logger:"junit;LogFilePath=TestResults/test-results.xml"
-
-      # Артефакт сохраняется ВСЕГДА, даже если тесты упали
-      - name: Upload test results artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results
-          path: TestResults/
-          retention-days: 30
-
-  # ============================================
-  # ДЖОБА 2: Отправка результатов в Test IT
-  # ============================================
-  upload-to-testit:
-    name: Upload Results to Test IT
-    runs-on: ubuntu-latest
-    needs: test
-    if: always() # Запускается даже если job test упал
-
-    steps:
-      - name: Download test results artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: test-results
-          path: TestResults/
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install Test IT CLI
-        run: pip install testit-cli
-
-      - name: Upload results to Test IT
-        run: |
-          testit results import \
-            --url "${{ secrets.TMS_URL }}" \
-            --token "${{ secrets.TMS_TOKEN }}" \
-            --project-id "${{ secrets.TMS_PROJECT_ID }}" \
-            --configuration-id "${{ secrets.TMS_CONFIG_ID }}" \
-            --testrun-name "GitHub Actions Run #${{ github.run_number }}" \
-            --results "TestResults/test-results.xml"
+      - name: Run tests with Custom Adapter
+        env:
+          TMS_URL: ${{ secrets.TMS_URL }}
+          TMS_PRIVATE_TOKEN: ${{ secrets.TMS_TOKEN }}
+          TMS_PROJECT_ID: ${{ secrets.TMS_PROJECT_ID }}
+          TMS_CONFIGURATION_ID: ${{ secrets.TMS_CONFIG_ID }}
+        run: dotnet test
